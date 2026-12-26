@@ -15,6 +15,7 @@ import Intents
                 UserDefaults.standard.removeObject(forKey: "selectedContainer")
             }
         }
+        IOSVMHostRenewalCoordinator.registerBackgroundTasks()
         
         // allow new scene pop up as a new fullscreen window
         method_exchangeImplementations(

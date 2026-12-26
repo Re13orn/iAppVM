@@ -105,6 +105,7 @@ struct LCTabView: View {
             }
             do { try await IOSVMDeviceSigning.consumeProvisioning() }
             catch { errorInfo = error.localizedDescription; errorShow = true }
+            IOSVMHostRenewalCoordinator.shared.checkOnActivation()
             closeDuplicatedWindow()
             checkLastLaunchError()
             checkTeamId()
@@ -118,6 +119,7 @@ struct LCTabView: View {
             Task { @MainActor in
                 do { try await IOSVMDeviceSigning.consumeProvisioning() }
                 catch { errorInfo = error.localizedDescription; errorShow = true }
+                IOSVMHostRenewalCoordinator.shared.checkOnActivation()
             }
         }
         .onReceive(pub) { out in

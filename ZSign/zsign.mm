@@ -186,6 +186,66 @@ int checkCert(NSData *key,
 }
 
 @implementation ZSigner
++ (BOOL)signMachOWithPath:(NSString *)machoPath bundleId:(NSString *)bundleId cert:(NSData *)key
+                     pass:(NSString *)pass entitlementData:(NSData *)entitlementData error:(NSError **)error {
+    ZLog::logs.clear();
+    ZSignAsset* pSignAsset = new ZSignAsset();
+    if (!pSignAsset->InitSimple(key.bytes, (int)key.length, nullptr, 0, pass.UTF8String)) {
+        delete pSignAsset;
+        if (error) {
+            *error = [NSError errorWithDomain:@"Failed to Sign" code:-1 userInfo:@{
+                NSLocalizedDescriptionKey:@"Failed to initialize zSignAsset. Maybe wrong password?"
+            }];
+        }
+        return NO;
+    }
+    if (entitlementData.length > 0) {
+        pSignAsset->m_strEntitleData.assign((const char*)entitlementData.bytes, entitlementData.length);
+    }
+    ZMachO* macho = new ZMachO();
+    BOOL success = NO;
+    NSString* reason = nil;
+    string initialCodeResources;
+    string initialInfoSHA1;
+    string initialInfoSHA256;
+    bool isApp = [machoPath.pathExtension isEqualToString:@"app"];
+    if (isApp) {
+        NSString* resourcesPath = [machoPath stringByAppendingPathComponent:@"_CodeSignature/CodeResources"];
+        NSData* resourcesData = [NSData dataWithContentsOfFile:resourcesPath];
+        if (resourcesData.length > 0) {
+            initialCodeResources.assign((const char*)resourcesData.bytes, resourcesData.length);
+        }
+    }
+    NSData* infoData = [NSData dataWithContentsOfFile:[machoPath stringByAppendingPathComponent:@"Info.plist"]];
+    if (infoData.length > 0) {
+        unsigned char sha1[20], sha256[32];
+        SHA1((const unsigned char*)infoData.bytes, infoData.length, sha1);
+        SHA256((const unsigned char*)infoData.bytes, infoData.length, sha256);
+        initialInfoSHA1.assign((const char*)sha1, sizeof(sha1));
+        initialInfoSHA256.assign((const char*)sha256, sizeof(sha256));
+    }
+    refreshFile(machoPath);
+    if (!macho->Init(machoPath.UTF8String)) {
+        reason = [NSString stringWithFormat:@"Invalid mach-o file! %@", machoPath];
+    } else {
+        string strBundleId(bundleId.UTF8String);
+        if (!macho->Sign(pSignAsset, true, strBundleId, initialInfoSHA1, initialInfoSHA256, initialCodeResources)) {
+            reason = [NSString stringWithFormat:@"Failed to Sign %@", machoPath];
+        } else {
+            success = YES;
+            refreshFile(machoPath);
+        }
+    }
+    delete macho;
+    delete pSignAsset;
+    if (!success && error) {
+        *error = [NSError errorWithDomain:@"Failed to Sign" code:-1 userInfo:@{
+            NSLocalizedDescriptionKey: reason ?: @"Failed to Sign"
+        }];
+    }
+    return success;
+}
+
 + (NSProgress*)signMachOPathArr:(NSArray<NSString*>*)machoPathArr bundleId:(NSString *)bundleId cert:(NSData *)key
                             pass:(NSString *)pass completionHandler:(void(^)(BOOL success, NSError *error))completionHandler {
     NSProgress* progress = [NSProgress progressWithTotalUnitCount:(int64_t)machoPathArr.count];

@@ -64,6 +64,8 @@ run_group scripts/check-sandbox-backups.sh \
     bash scripts/check-sandbox-backups.sh
 run_group scripts/check-tls-analysis.sh \
     bash scripts/check-tls-analysis.sh
+run_group scripts/check-host-renewal.sh \
+    bash scripts/check-host-renewal.sh
 
 run_group scripts/check-tls-interception.sh \
     bash scripts/check-tls-interception.sh
