@@ -12,10 +12,10 @@ iAppVM 把 IPA 导入、独立运行、Hook 调试、网络分析、沙箱检查
 
 <table>
   <tr>
-    <td align="center"><img src="docs/images/iappvm-workbench.png" width="220" alt="应用工作台"><br><sub>应用工作台</sub></td>
-    <td align="center"><img src="docs/images/iappvm-hook.png" width="220" alt="Hook 调试"><br><sub>Hook 调试</sub></td>
-    <td align="center"><img src="docs/images/iappvm-sandbox.png" width="220" alt="浏览沙盒"><br><sub>浏览沙盒</sub></td>
-    <td align="center"><img src="docs/images/iappvm-self-renewal.png" width="220" alt="宿主自续签"><br><sub>宿主自续签</sub></td>
+    <td align="center"><img src="https://cdn.jsdelivr.net/gh/Re13orn/iAppVM@main/docs/images/iappvm-workbench.png" width="220" alt="应用工作台"><br><sub>应用工作台</sub></td>
+    <td align="center"><img src="https://cdn.jsdelivr.net/gh/Re13orn/iAppVM@main/docs/images/iappvm-hook.png" width="220" alt="Hook 调试"><br><sub>Hook 调试</sub></td>
+    <td align="center"><img src="https://cdn.jsdelivr.net/gh/Re13orn/iAppVM@main/docs/images/iappvm-sandbox.png" width="220" alt="浏览沙盒"><br><sub>浏览沙盒</sub></td>
+    <td align="center"><img src="https://cdn.jsdelivr.net/gh/Re13orn/iAppVM@main/docs/images/iappvm-self-renewal.png" width="220" alt="宿主自续签"><br><sub>宿主自续签</sub></td>
   </tr>
 </table>
 
