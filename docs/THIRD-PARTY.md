@@ -2,7 +2,6 @@
 
 | 组件 | 源码与声明 |
 | --- | --- |
-| iOS 宿主上游 | [上游贡献者署名](UPSTREAM-CREDITS.md)和[项目许可证](../LICENSE) |
 | OpenSSL、litehook | 仓库记录的子模块提交与各自源码中的许可证，见 [.gitmodules](../.gitmodules) |
 | Frida Gadget、gum-graft | [Frida 17.7.3 源码发布](https://github.com/frida/frida/releases/tag/17.7.3)。构建脚本锁定资产版本和 SHA-256，许可文本位于 [TestTools/Frida/licenses](../TestTools/Frida/licenses) |
 | Frida 脚本支持和 Acorn | [脚本来源清单](../TestTools/Frida/ScriptSupport.bundle/provenance.json)及同目录许可证 |

@@ -99,8 +99,6 @@ bash scripts/run-regression.sh build/iOSVM-unsigned.ipa
 
 [设备签名与宿主自续签说明](docs/DEVICE-SIGNING.md) · [Mac 安装助手](MacInstaller/README.md) · [iAppVM Skill](skills/iappvm/SKILL.md)
 
-## 来源和许可证
+## 许可证
 
-iAppVM 在 [LiveContainer](https://github.com/LiveContainer/LiveContainer) 上游基线 `4dbe0f9a626de801184a42c0be8d2cb105058e3d` 之上进行了大量自有功能开发，包括测试工作台、Hook 调试、网络与 TLS 分析、沙盒与 Guest Keychain、设备签名、宿主自续签和 Mac 安装助手等。
-
-项目沿用 GNU AGPL-3.0；第三方组件保留各自许可。详见 [项目许可证](LICENSE)、[上游贡献者署名](docs/UPSTREAM-CREDITS.md) 和 [第三方组件声明](docs/THIRD-PARTY.md)。
+iAppVM 采用 GNU AGPL-3.0 许可证。第三方组件保留各自许可，详见 [项目许可证](LICENSE) 和 [第三方组件声明](docs/THIRD-PARTY.md)。
