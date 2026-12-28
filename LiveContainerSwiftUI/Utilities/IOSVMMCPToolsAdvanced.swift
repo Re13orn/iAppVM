@@ -291,7 +291,7 @@ extension IOSVMMCPTools {
         guard values?.isRegularFile == true, values?.isSymbolicLink != true else {
             throw IOSVMMCPError.message("不是普通文件：\(path)")
         }
-        let rows = try sqliteQuery(url, sql: "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name LIMIT 500", maxRows: 500)
+        let (rows, _) = try sqliteQuery(url, sql: "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name LIMIT 500", maxRows: 500)
         let tables = rows.dropFirst().compactMap { $0.first }
         return ["container": container.folderName, "path": path, "tables": tables]
     }
@@ -307,7 +307,7 @@ extension IOSVMMCPTools {
             throw IOSVMMCPError.message("不是普通文件：\(path)")
         }
         let maxRows = min(max((arguments["limit"] as? Int) ?? 500, 1), 500)
-        let rows = try sqliteQuery(url, sql: sql, maxRows: maxRows)
+        let (rows, truncated) = try sqliteQuery(url, sql: sql, maxRows: maxRows)
         let columns = rows.first ?? []
         let dataRows = Array(rows.dropFirst())
         let objects: [[String: Any]] = dataRows.map { row in
@@ -316,10 +316,10 @@ extension IOSVMMCPTools {
             return item
         }
         return ["container": container.folderName, "path": path, "columns": columns,
-                "rows": objects, "rowCount": objects.count, "truncated": rows.count > maxRows + 1]
+                "rows": objects, "rowCount": objects.count, "truncated": truncated]
     }
 
-    private static func sqliteQuery(_ url: URL, sql: String, maxRows: Int) throws -> [[String]] {
+    private static func sqliteQuery(_ url: URL, sql: String, maxRows: Int) throws -> (rows: [[String]], truncated: Bool) {
         var db: OpaquePointer?
         guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
             let message = db.map { String(cString: sqlite3_errmsg($0)) } ?? "打开失败"
@@ -339,6 +339,7 @@ extension IOSVMMCPTools {
             header.append(String(cString: sqlite3_column_name(statement, column)))
         }
         rows.append(header)
+        var hitLimit = false
         while rows.count <= maxRows {
             let result = sqlite3_step(statement)
             if result == SQLITE_DONE { break }
@@ -356,8 +357,9 @@ extension IOSVMMCPTools {
                 }
             }
             rows.append(row)
+            if rows.count > maxRows { hitLimit = true }
         }
-        return rows
+        return (rows, hitLimit)
     }
 
     // MARK: - Backups

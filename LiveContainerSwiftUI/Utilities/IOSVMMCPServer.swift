@@ -270,9 +270,11 @@ final class IOSVMMCPServer: ObservableObject {
                         return
                     }
                     let requestedName = targetComponents?.queryItems?.first(where: { $0.name == "name" })?.value ?? "upload.ipa"
-                    let safeName = requestedName.replacingOccurrences(of: "/", with: "_")
-                        .replacingOccurrences(of: ":", with: "_").replacingOccurrences(of: "\0", with: "_")
-                    let filename = safeName.isEmpty ? "upload.ipa" : String(safeName.prefix(180))
+                    let baseName = URL(fileURLWithPath: requestedName).lastPathComponent
+                    var safeName = baseName.replacingOccurrences(of: ":", with: "_")
+                        .replacingOccurrences(of: "\0", with: "_")
+                    if safeName.isEmpty || safeName == "." || safeName == ".." { safeName = "upload.ipa" }
+                    let filename = String(safeName.prefix(180))
                     let inbox = LCPath.docPath.appendingPathComponent("Inbox", isDirectory: true)
                     do {
                         try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
@@ -434,7 +436,11 @@ final class IOSVMMCPServer: ObservableObject {
                   FileManager.default.fileExists(atPath: entry.url.path) else {
                 return .notFound()
             }
-            guard let data = try? Data(contentsOf: entry.url, options: .mappedIfSafe) else {
+            let readURL = entry.url
+            let data = await Task.detached(priority: .userInitiated) {
+                try? Data(contentsOf: readURL, options: .mappedIfSafe)
+            }.value
+            guard let data else {
                 return IOSVMHTTPResponse(status: 500, reason: "Internal Server Error", headers: ["Content-Type": "text/plain"], body: Data("Unable to read export\n".utf8))
             }
             return IOSVMHTTPResponse(status: 200, reason: "OK", headers: [

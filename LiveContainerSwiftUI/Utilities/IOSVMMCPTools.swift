@@ -434,13 +434,16 @@ enum IOSVMMCPTools {
             throw IOSVMMCPError.message("不是普通文件：\(relative)")
         }
         let maxBytes = min(max((arguments["max_bytes"] as? Int) ?? 1_048_576, 1), 16 * 1024 * 1024)
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        let slice = data.count > maxBytes ? data.prefix(maxBytes) : data
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let raw = try handle.read(upToCount: maxBytes + 1) ?? Data()
+        let slice = Data(raw.prefix(maxBytes))
+        let totalSize = values?.fileSize ?? raw.count
         let encoding = (arguments["encoding"] as? String ?? "auto").lowercased()
         var result: [String: Any] = [
             "container": container.folderName, "path": relative,
-            "size": data.count, "returnedBytes": slice.count,
-            "truncated": data.count > slice.count
+            "size": totalSize, "returnedBytes": slice.count,
+            "truncated": raw.count > slice.count || totalSize > slice.count
         ]
         if encoding == "base64" {
             result["encoding"] = "base64"
@@ -753,7 +756,9 @@ enum IOSVMMCPTools {
         guard let entry = report.entries.first(where: { $0.id == identityID }), let file = entry.file else {
             throw IOSVMMCPError.message("找不到可导出的身份文件：\(identityID)")
         }
-        let published = try IOSVMMCPServer.shared.registerExport(fileURL: file, filename: identityID + ".p12")
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("iOSVM-identity-\(UUID().uuidString).p12")
+        try FileManager.default.copyItem(at: file, to: copy)
+        let published = try IOSVMMCPServer.shared.registerExport(fileURL: copy, filename: identityID + ".p12")
         var result = withDownloadURL(published, context: context)
         result["id"] = identityID
         result["metadata"] = entry.value
