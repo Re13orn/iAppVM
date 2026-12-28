@@ -128,10 +128,15 @@ struct LCSettingsView: View {
                     } label: {
                         Label("宿主自续签", systemImage: "signature")
                     }
+                    NavigationLink {
+                        IOSVMMCPView()
+                    } label: {
+                        Label("内置 MCP 服务", systemImage: "network")
+                    }
                 } header: {
                     Text("iOSVM 自身")
                 } footer: {
-                    Text("用免费 Apple ID 在设备内申请宿主和 LiveProcess 的开发描述文件，到期前重新签名并覆盖安装 iOSVM。")
+                    Text("用免费 Apple ID 在设备内申请宿主和 LiveProcess 的开发描述文件，到期前重新签名并覆盖安装 iOSVM；内置 MCP 服务可让外部 Agent 调用测试工作台能力。")
                 }
                 if (store != .Unknown && store != .ADP) || LCUtils.isAppGroupAltStoreLike() {
                     Section{

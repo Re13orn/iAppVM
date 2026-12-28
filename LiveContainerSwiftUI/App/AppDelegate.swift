@@ -16,6 +16,9 @@ import Intents
             }
         }
         IOSVMHostRenewalCoordinator.registerBackgroundTasks()
+        Task { @MainActor in
+            IOSVMMCPServer.shared.startIfEnabled()
+        }
         
         // allow new scene pop up as a new fullscreen window
         method_exchangeImplementations(
