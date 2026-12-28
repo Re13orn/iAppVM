@@ -73,6 +73,8 @@ Codex / MCP 客户端配置示例：
 - `iappvm_update_app_settings`：JIT、兼容模式、隐藏、多任务、容器、语言、SDK 伪装、文件选择器、通知、Bundle ID、TweakLoader、方向锁定、备注、JIT 脚本等设置。
 - `iappvm_preflight`：返回启动前自检全部检查项和阻断项。
 - `iappvm_sign_app`：使用手机已配置证书重新签名测试 App。
+- `iappvm_get_host_status`：读取宿主描述文件有效期、自续签计划、Apple ID 登录状态、pairing 状态与待安装包。
+- `iappvm_renew_host`：使用已登录 Apple ID 在设备内申请新宿主描述文件并重签（默认只准备待安装包；`install=true` 会通过配对隧道安装并挂起 App）。
 
 ### 沙盒
 

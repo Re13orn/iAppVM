@@ -97,7 +97,12 @@ extension IOSVMMCPTools {
                 properties: ["app": ["type": "string"], "container": ["type": "string"],
                              "session": ["type": "string"]], required: ["app"]),
         advTool("iappvm_sign_app", "使用手机内配置的签名证书给测试 App 重新签名。",
-                properties: ["app": ["type": "string"]], required: ["app"])
+                properties: ["app": ["type": "string"]], required: ["app"]),
+        advTool("iappvm_get_host_status", "读取 iAppVM 宿主描述文件有效期、自续签计划、登录状态、pairing 状态与待安装包。",
+                properties: [:], required: []),
+        advTool("iappvm_renew_host", "使用已登录的 Apple ID 在设备内申请新的宿主描述文件并重签宿主（只准备待安装包，不自动挂起安装）。",
+                properties: ["install": ["type": "boolean", "description": "可选，是否立即通过配对隧道安装，默认 false；安装时 App 会挂起"]],
+                required: [])
     ]
 
     static func callAdvanced(name: String, arguments: [String: Any],
@@ -130,6 +135,8 @@ extension IOSVMMCPTools {
         case "iappvm_clear_network_events": return try clearNetworkEvents(arguments)
         case "iappvm_export_network_session": return try exportNetworkSession(arguments, context: context)
         case "iappvm_sign_app": return try await signApp(arguments)
+        case "iappvm_get_host_status": return hostStatus()
+        case "iappvm_renew_host": return try await renewHost(arguments)
         default: throw IOSVMMCPError.message("未知工具：\(name)")
         }
     }
@@ -209,7 +216,7 @@ extension IOSVMMCPTools {
         if let value = arguments["classic_mode"] as? Bool { app.uiClassicMode = value }
         if let value = arguments["hidden"] as? Bool {
             let shared = DataManager.shared.model
-            if value != app.uiIsHidden {
+            if value != app.appInfo.isHidden {
                 if value {
                     shared.apps.removeAll { $0 == app }
                     if !shared.hiddenApps.contains(app) { shared.hiddenApps.append(app) }
@@ -217,10 +224,14 @@ extension IOSVMMCPTools {
                     shared.hiddenApps.removeAll { $0 == app }
                     if !shared.apps.contains(app) { shared.apps.append(app) }
                 }
-                app.uiIsHidden = value
             }
+            app.appInfo.isHidden = value
+            app.uiIsHidden = value
         }
-        if let value = arguments["locked"] as? Bool { app.uiIsLocked = value }
+        if let value = arguments["locked"] as? Bool {
+            app.appInfo.isLocked = value
+            app.uiIsLocked = value
+        }
         if let value = arguments["multitask_mode"] as? String {
             switch value.lowercased() {
             case "yes": app.uiIsMultitaskModeSpecificed = .yes
@@ -340,10 +351,14 @@ extension IOSVMMCPTools {
         }
         rows.append(header)
         var hitLimit = false
-        while rows.count <= maxRows {
+        while true {
             let result = sqlite3_step(statement)
             if result == SQLITE_DONE { break }
             guard result == SQLITE_ROW else { throw IOSVMMCPError.message(String(cString: sqlite3_errmsg(db))) }
+            if rows.count > maxRows {
+                hitLimit = true
+                break
+            }
             var row: [String] = []
             for column in 0..<sqlite3_column_count(statement) {
                 switch sqlite3_column_type(statement, column) {
@@ -357,7 +372,6 @@ extension IOSVMMCPTools {
                 }
             }
             rows.append(row)
-            if rows.count > maxRows { hitLimit = true }
         }
         return (rows, hitLimit)
     }
@@ -563,7 +577,13 @@ extension IOSVMMCPTools {
         let scriptID = try requiredStringArg(arguments, "script_id")
         let expression = try requiredStringArg(arguments, "expression")
         let sessions = LCDebugSession.list(root: container.containerURL)
-        guard let session = sessions.first else { throw IOSVMMCPError.message("尚无调试会话，请先启动目标 App。") }
+        let activePIDs = Set(IOSVMProcessRegistry.shared.records(forBundle: app.appInfo.relativeBundlePath ?? "")
+            .compactMap { $0 as? [String: Any] }
+            .filter { ($0["state"] as? String) == "running" }
+            .compactMap { $0["pid"] as? Int })
+        guard let session = sessions.first(where: { activePIDs.contains($0.pid) }) ?? sessions.first else {
+            throw IOSVMMCPError.message("尚无调试会话，请先启动目标 App。")
+        }
         guard LCPhoneScriptLog.descriptors(session.value).contains(where: { $0["id"] as? String == scriptID }) else {
             throw IOSVMMCPError.message("当前运行会话没有该手机脚本。")
         }
@@ -743,6 +763,56 @@ extension IOSVMMCPTools {
         }
         try await IOSVMDeviceSigning.sign(app.appInfo)
         return ["app": app.appInfo.relativeBundlePath ?? "", "signed": true]
+    }
+
+    private static func hostStatus() -> [String: Any] {
+        let coordinator = IOSVMHostRenewalCoordinator.shared
+        var result: [String: Any] = [
+            "bundleId": coordinator.snapshot.bundleIdentifier,
+            "version": coordinator.snapshot.version,
+            "build": coordinator.snapshot.build,
+            "hasLiveProcess": coordinator.snapshot.hasLiveProcessExtension,
+            "shouldRenew": coordinator.plan.shouldRenew,
+            "renewReason": coordinator.plan.reason,
+            "autoRenewEnabled": coordinator.autoRenewEnabled,
+            "appleIDLoggedIn": coordinator.session != nil,
+            "teamID": coordinator.session?.teamID ?? "",
+            "pairingAvailable": coordinator.pairingAvailable,
+            "busy": coordinator.busy,
+            "phase": coordinator.phase,
+            "lastError": coordinator.lastError ?? "",
+            "materialState": coordinator.materialStatus.state.rawValue
+        ]
+        if let expiry = coordinator.snapshot.embeddedProfile?.expiration {
+            result["hostProfileExpiration"] = ISO8601DateFormatter().string(from: expiry)
+        }
+        if let expiry = coordinator.snapshot.liveProcessProfile?.expiration {
+            result["liveProcessProfileExpiration"] = ISO8601DateFormatter().string(from: expiry)
+        }
+        if let ready = coordinator.readyPackage {
+            result["readyPackage"] = [
+                "id": ready.id, "ipaPath": ready.ipaPath,
+                "version": ready.version, "build": ready.build,
+                "hostExpiration": ISO8601DateFormatter().string(from: ready.hostExpiration),
+                "liveProcessExpiration": ready.liveProcessExpiration.map { ISO8601DateFormatter().string(from: $0) } ?? "",
+                "size": ready.size, "createdAt": ISO8601DateFormatter().string(from: ready.createdAt)
+            ]
+        }
+        return result
+    }
+
+    private static func renewHost(_ arguments: [String: Any]) async throws -> [String: Any] {
+        let coordinator = IOSVMHostRenewalCoordinator.shared
+        guard !coordinator.busy else { throw IOSVMMCPError.message("宿主续签正在进行中。") }
+        guard coordinator.session != nil else {
+            throw IOSVMMCPError.message("尚未登录 Apple ID，请先在 iAppVM 设置中登录。")
+        }
+        let install = (arguments["install"] as? Bool) ?? false
+        let success = await coordinator.renew(installWhenReady: install)
+        var result = hostStatus()
+        result["success"] = success
+        if let error = coordinator.lastError, !error.isEmpty { result["error"] = error }
+        return result
     }
 
     // MARK: - Argument helpers

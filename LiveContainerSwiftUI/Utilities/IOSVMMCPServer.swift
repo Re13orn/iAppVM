@@ -273,7 +273,8 @@ final class IOSVMMCPServer: ObservableObject {
                     let baseName = URL(fileURLWithPath: requestedName).lastPathComponent
                     var safeName = baseName.replacingOccurrences(of: ":", with: "_")
                         .replacingOccurrences(of: "\0", with: "_")
-                    if safeName.isEmpty || safeName == "." || safeName == ".." { safeName = "upload.ipa" }
+                    if safeName.isEmpty || safeName == "." || safeName == ".." ||
+                        safeName.contains("/") || safeName.contains("\\") { safeName = "upload.ipa" }
                     let filename = String(safeName.prefix(180))
                     let inbox = LCPath.docPath.appendingPathComponent("Inbox", isDirectory: true)
                     do {
