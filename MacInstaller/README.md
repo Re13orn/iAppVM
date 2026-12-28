@@ -4,7 +4,7 @@
 
 ## 下载与打开
 
-从 [GitHub Release](https://github.com/Re13orn/iAppVM/releases/tag/v3.8.47-preview.1) 下载 `iAppVM-Installer-0.1.0-arm64.zip`。ZIP 内已包含 iOS 宿主和安装所需的工具，解压即可开始，使用者无需安装 Xcode 或 Rust。
+从 [GitHub Release](https://github.com/Re13orn/iAppVM/releases/tag/v3.8.48-preview.1) 下载 `iAppVM-Installer-0.1.0-arm64.zip`。ZIP 内已包含 iOS 宿主和安装所需的工具，解压即可开始，使用者无需安装 Xcode 或 Rust。
 
 如果 macOS 首次拦截，确认 ZIP 来自上面的 Release 并核对 SHA-256 后，打开「系统设置 → 隐私与安全性」，找到刚被拦截的应用，选择「仍要打开」。[Apple 打开下载应用的说明](https://support.apple.com/102445)
 
