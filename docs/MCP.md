@@ -33,6 +33,18 @@ Content-Type: application/json
 Accept: application/json, text/event-stream
 ```
 
+### 推荐：USB 固定地址（不随 Wi-Fi IP 变化）
+
+在设置页直接点击“复制 USB MCP 配置（IP 不变）”。USB 配置固定使用 `http://127.0.0.1:8765/mcp`，切换 Wi-Fi 或手机局域网 IP 改变都不影响。电脑端先运行：
+
+```sh
+iproxy 8765 8765
+```
+
+### Wi-Fi：一键复制当前 IP 配置
+
+设置页提供“复制当前 Wi-Fi MCP 配置”，会自动使用手机当前局域网 IP；切换 Wi-Fi 后地址会自动刷新，页面也会同步显示新的连接地址。也可以让同网段的客户端通过 Bonjour 服务 `_iappvm-mcp._tcp` 发现设备。
+
 Codex / MCP 客户端配置示例：
 
 ```json
@@ -48,7 +60,7 @@ Codex / MCP 客户端配置示例：
 }
 ```
 
-从局域网电脑连接时把地址替换为手机 Wi-Fi 地址。
+从局域网电脑连接时使用 Wi-Fi 配置；长期桌面使用建议使用 USB 配置，避免路由器或 Wi-Fi 切换导致 IP 改变。
 
 ## 协议
 

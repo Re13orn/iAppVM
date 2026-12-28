@@ -7,8 +7,7 @@ struct IOSVMMCPView: View {
     @State private var errorMessage = ""
     @State private var copiedField = ""
 
-    private var configSnippet: String {
-        let endpoint = server.copyableEndpoints().first ?? "http://127.0.0.1:\(server.port)/mcp"
+    private func configSnippet(endpoint: String) -> String {
         return """
         {
           "mcpServers": {
@@ -119,16 +118,38 @@ struct IOSVMMCPView: View {
             }
 
             Section {
-                Text(configSnippet)
+                Text(configSnippet(endpoint: server.usbEndpoint))
                     .font(.system(size: 11, design: .monospaced))
                     .textSelection(.enabled)
-                Button(copiedField == "config" ? "已复制配置" : "复制 MCP 客户端配置") {
-                    copy(configSnippet, field: "config")
+                Button(copiedField == "usb-config" ? "已复制 USB 配置" : "复制 USB MCP 配置（IP 不变）") {
+                    copy(configSnippet(endpoint: server.usbEndpoint), field: "usb-config")
+                }
+                Button("复制 USB 转发命令") {
+                    copy("iproxy \(server.port) \(server.port)", field: "iproxy")
                 }
             } header: {
-                Text("客户端配置示例")
+                Text("USB 客户端配置（推荐，最稳定）")
             } footer: {
-                Text("配置示例使用本机 127.0.0.1 地址；从局域网电脑连接时请替换为上面的 Wi-Fi 地址。")
+                Text("USB 配置固定使用 127.0.0.1，切换 Wi-Fi 或手机 IP 变化都不受影响。先在电脑运行 iproxy \(server.port) \(server.port)，再使用上面的配置。")
+            }
+
+            Section {
+                if let endpoint = server.lanEndpoints.first {
+                    Text(configSnippet(endpoint: endpoint))
+                        .font(.system(size: 11, design: .monospaced))
+                        .textSelection(.enabled)
+                    Button(copiedField == "wifi-config" ? "已复制 Wi-Fi 配置" : "复制当前 Wi-Fi MCP 配置") {
+                        copy(configSnippet(endpoint: endpoint), field: "wifi-config")
+                    }
+                } else {
+                    Text("当前未检测到局域网 IPv4 地址。请连接 Wi-Fi 后重试，或使用上方 USB 配置。")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                }
+            } header: {
+                Text("Wi-Fi 客户端配置（随当前 IP 更新）")
+            } footer: {
+                Text("Wi-Fi 地址会在切换网络后自动刷新；复制前请确认手机与电脑在同一局域网。Codex 电脑端建议优先使用 USB 配置。")
             }
 
             Section {
@@ -136,7 +157,7 @@ struct IOSVMMCPView: View {
                     .font(.system(size: 11, design: .monospaced))
                     .textSelection(.enabled)
                 Button("复制上传命令") {
-                    let endpoint = server.copyableEndpoints().first ?? "http://127.0.0.1:\(server.port)/mcp"
+                    let endpoint = server.lanEndpoints.first ?? server.usbEndpoint
                     let base = endpoint.replacingOccurrences(of: "/mcp", with: "")
                     copy("curl -H \"Authorization: Bearer \(server.token)\" --data-binary @app.ipa \"\(base)/upload?name=app.ipa\"", field: "upload")
                 }

@@ -28,6 +28,7 @@ final class IOSVMMCPServer: ObservableObject {
     @Published private(set) var lastRequest = ""
     @Published private(set) var token: String
     @Published private(set) var lastError: String?
+    @Published private(set) var lanAddresses: [String] = []
 
     @Published var enabled: Bool {
         didSet {
@@ -47,6 +48,7 @@ final class IOSVMMCPServer: ObservableObject {
     private var listener: NWListener?
     private var exports: [String: ExportEntry] = [:]
     private let exportDirectory: URL
+    private let pathMonitor = NWPathMonitor()
 
     private init() {
         let savedPort = UInt16(UserDefaults.standard.integer(forKey: Self.portDefaultsKey))
@@ -56,6 +58,11 @@ final class IOSVMMCPServer: ObservableObject {
         self.exportDirectory = LCPath.docPath.appendingPathComponent("iOSVM/MCP/Exports", isDirectory: true)
         try? FileManager.default.createDirectory(at: exportDirectory, withIntermediateDirectories: true)
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: exportDirectory.path)
+        self.lanAddresses = Self.localIPv4Addresses()
+        pathMonitor.pathUpdateHandler = { [weak self] _ in
+            Task { @MainActor [weak self] in self?.refreshAddresses() }
+        }
+        pathMonitor.start(queue: queue)
     }
 
     // MARK: - Lifecycle
@@ -77,6 +84,8 @@ final class IOSVMMCPServer: ObservableObject {
         do {
             let created = try NWListener(using: parameters, on: endpointPort)
             listener = created
+            let serviceName = "iAppVM-" + String(UIDevice.current.name.prefix(40))
+            created.service = NWListener.Service(name: serviceName, type: "_iappvm-mcp._tcp")
             created.newConnectionHandler = { [weak self] connection in
                 self?.accept(connection)
             }
@@ -141,10 +150,21 @@ final class IOSVMMCPServer: ObservableObject {
 
     func copyableEndpoints() -> [String] {
         var result = ["http://127.0.0.1:\(port)/mcp"]
-        for address in Self.localIPv4Addresses() where !result.contains("http://\(address):\(port)/mcp") {
+        for address in lanAddresses where !result.contains("http://\(address):\(port)/mcp") {
             result.append("http://\(address):\(port)/mcp")
         }
         return result
+    }
+
+    var usbEndpoint: String { "http://127.0.0.1:\(port)/mcp" }
+
+    var lanEndpoints: [String] {
+        lanAddresses.map { "http://\($0):\(port)/mcp" }
+    }
+
+    func refreshAddresses() {
+        let current = Self.localIPv4Addresses()
+        if current != lanAddresses { lanAddresses = current }
     }
 
     // MARK: - Token and addresses
