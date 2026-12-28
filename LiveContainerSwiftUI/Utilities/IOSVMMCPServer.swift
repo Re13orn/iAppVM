@@ -4,6 +4,8 @@ import Network
 import Security
 import UIKit
 
+private let iosvmMCPUploadDirectory = "iOSVM/MCP/Uploads"
+
 /// In-app Streamable HTTP MCP endpoint.
 ///
 /// The server is intentionally self-contained: iAppVM keeps running in the
@@ -296,14 +298,15 @@ final class IOSVMMCPServer: ObservableObject {
                     if safeName.isEmpty || safeName == "." || safeName == ".." ||
                         safeName.contains("/") || safeName.contains("\\") { safeName = "upload.ipa" }
                     let filename = String(safeName.prefix(180))
-                    let inbox = LCPath.docPath.appendingPathComponent("Inbox", isDirectory: true)
+                    let uploads = LCPath.docPath.appendingPathComponent(iosvmMCPUploadDirectory, isDirectory: true)
                     do {
-                        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+                        try FileManager.default.createDirectory(at: uploads, withIntermediateDirectories: true,
+                                                                attributes: [.posixPermissions: 0o700])
                     } catch {
-                        self.send(.badRequest("unable to create Inbox"), over: connection)
+                        self.send(.badRequest("unable to create upload directory"), over: connection)
                         return
                     }
-                    let destination = inbox.appendingPathComponent(filename)
+                    let destination = uploads.appendingPathComponent(filename)
                     FileManager.default.createFile(atPath: destination.path, contents: nil,
                                                    attributes: [.posixPermissions: 0o600])
                     guard let handle = try? FileHandle(forWritingTo: destination) else {
@@ -411,7 +414,7 @@ final class IOSVMMCPServer: ObservableObject {
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
         let payload: [String: Any] = [
             "ok": true,
-            "path": "Inbox/" + filename,
+            "path": iosvmMCPUploadDirectory + "/" + filename,
             "absolutePath": destination.path,
             "size": size
         ]

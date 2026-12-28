@@ -66,7 +66,7 @@ Codex / MCP 客户端配置示例：
 
 - `POST /mcp`：JSON-RPC 2.0 请求，支持单条和批量消息。
 - 支持 MCP 方法：`initialize`、`notifications/initialized`、`ping`、`tools/list`、`tools/call`。
-- `POST /upload?name=app.ipa`：流式上传本地文件到 `Documents/Inbox`，请求体为原始二进制，需要 Bearer Token；上传后再调用 `iappvm_import_ipa`，`path` 传 `Inbox/文件名`。
+- `POST /upload?name=app.ipa`：流式上传本地文件到 `Documents/iOSVM/MCP/Uploads`，请求体为原始二进制，需要 Bearer Token；上传后再调用 `iappvm_import_ipa`，`path` 传 `iOSVM/MCP/Uploads/文件名`。
 - `GET /health`：服务健康检查。
 - `GET /files/<token>`：下载工具生成的导出文件；下载 token 有效期为 1 小时。
 - `DELETE /mcp`：接受会话结束请求。
@@ -130,7 +130,7 @@ Guest Keychain 是测试容器的虚拟数据，Agent 可直接读取；宿主 A
 - `iappvm_set_frida_scripts`：配置手机自动脚本、电脑脚本、自动模式、控制台记录和通用 Hook。
 - `iappvm_send_frida_command`：在当前手机自动脚本上下文执行 JS 表达式并等待结果。
 - `iappvm_get_logs`：读取控制台和手机自动脚本日志。
-- `iappvm_screenshot`：捕获当前 iAppVM 窗口并返回 PNG 下载地址。
+- `iappvm_screenshot`：捕获当前 iAppVM 窗口或指定测试 App 的独立测试窗口并返回 PNG 下载地址；可选 `app`、`container`，不传时优先当前运行中的测试窗口。
 - `iappvm_list_test_presets`、`iappvm_capture_test_preset`、`iappvm_apply_test_preset`、`iappvm_delete_test_preset`：测试配置预设管理。
 
 ## 鉴权与范围

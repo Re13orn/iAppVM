@@ -71,13 +71,16 @@ enum IOSVMMCPTools {
         tool("iappvm_import_ipa", "导入 IPA 到 iAppVM。支持 http(s) URL 或 iAppVM 文档目录内的 IPA 路径。",
              properties: [
                 "url": ["type": "string", "description": "http(s) IPA 下载地址"],
-                "path": ["type": "string", "description": "或者 Documents 下的相对/绝对路径，如 Inbox/Demo.ipa"],
+                "path": ["type": "string", "description": "或者 Documents 下的相对/绝对路径，如 iOSVM/MCP/Uploads/Demo.ipa"],
                 "overwrite": ["type": "boolean", "description": "同名或同 Bundle ID 是否覆盖，默认 true"],
                 "enable_frida": ["type": "boolean", "description": "导入时是否配置 Frida Gadget，默认 false"],
                 "name": ["type": "string", "description": "可选，目标文件夹名（需以 .app 结尾）"]
              ], required: []),
-        tool("iappvm_screenshot", "截取当前 iAppVM 窗口并返回 PNG 下载地址。",
-             properties: [:], required: []),
+        tool("iappvm_screenshot", "截取当前 iAppVM 窗口或指定测试 App 的独立测试窗口，并返回 PNG 下载地址。",
+             properties: [
+                "app": ["type": "string", "description": "可选，截取指定测试 App 正在运行的独立测试窗口"],
+                "container": ["type": "string", "description": "可选，目标测试 App 的数据容器 folderName"]
+             ], required: []),
         tool("iappvm_list_guest_keychain", "列出测试 App 当前数据容器所属 Guest Keychain 的条目元数据。",
              properties: ["app": ["type": "string"], "container": ["type": "string"]], required: ["app"]),
         tool("iappvm_read_guest_keychain", "读取指定 Guest Keychain 条目的内容（测试数据，直接返回导出文本）。",
@@ -178,7 +181,7 @@ enum IOSVMMCPTools {
         case "iappvm_import_ipa":
             return try await importIPA(arguments)
         case "iappvm_screenshot":
-            return try screenshot(context: context)
+            return try await screenshot(arguments: arguments, context: context)
         case "iappvm_list_guest_keychain":
             return try listGuestKeychain(arguments)
         case "iappvm_read_guest_keychain":
@@ -596,7 +599,148 @@ enum IOSVMMCPTools {
 
     // MARK: - Screenshot
 
-    private static func screenshot(context: IOSVMMCPToolContext) throws -> [String: Any] {
+    private struct IOSVMScreenshotTarget {
+        let app: LCAppModel
+        let container: LCContainer
+        let record: [String: Any]
+    }
+
+    private static func screenshot(arguments: [String: Any],
+                                   context: IOSVMMCPToolContext) async throws -> [String: Any] {
+        if let target = try screenshotTarget(arguments) {
+            do {
+                return try await captureGuestScreenshot(target, context: context)
+            } catch {
+                if let explicitApp = arguments["app"] as? String,
+                   !explicitApp.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    throw error
+                }
+                var result = try captureHostWindow(context: context)
+                result["warning"] = error.localizedDescription
+                return result
+            }
+        }
+        return try captureHostWindow(context: context)
+    }
+
+    private static func screenshotTarget(_ arguments: [String: Any]) throws -> IOSVMScreenshotTarget? {
+        let shared = DataManager.shared.model
+        let apps = shared.apps + shared.hiddenApps
+        let explicitApp = (arguments["app"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let requestedContainer = (arguments["container"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let selectedApps: [LCAppModel]
+        if let explicitApp, !explicitApp.isEmpty {
+            let app = try resolveApp(explicitApp)
+            if let requestedContainer, !requestedContainer.isEmpty {
+                _ = try resolveContainer(app, requestedContainer)
+            }
+            selectedApps = [app]
+        } else {
+            selectedApps = apps
+        }
+        var candidates: [(LCAppModel, [String: Any])] = []
+        for app in selectedApps {
+            let records = IOSVMProcessRegistry.shared.records(forBundle: app.appInfo.relativeBundlePath ?? "")
+                .compactMap { $0 as? [String: Any] }
+                .filter { ($0["state"] as? String) == "running" }
+                .filter {
+                    requestedContainer?.isEmpty != false || ($0["container"] as? String) == requestedContainer
+                }
+            candidates.append(contentsOf: records.map { (app, $0) })
+        }
+        guard let selected = candidates.sorted(by: {
+            (($0.1["startedAt"] as? Double) ?? 0) > (($1.1["startedAt"] as? Double) ?? 0)
+        }).first else {
+            if let explicitApp, !explicitApp.isEmpty {
+                throw IOSVMMCPError.message("指定 App 当前没有运行中的独立测试窗口；请先用 iappvm_launch_app 并设置 multitask=true 启动。")
+            }
+            return nil
+        }
+        let folderName = selected.1["container"] as? String ?? ""
+        guard let container = selected.0.uiContainers.first(where: { $0.folderName == folderName }) else {
+            throw IOSVMMCPError.message("找不到测试窗口对应的数据容器：\(folderName)。")
+        }
+        return IOSVMScreenshotTarget(app: selected.0, container: container, record: selected.1)
+    }
+
+    private static func captureGuestScreenshot(_ target: IOSVMScreenshotTarget,
+                                               context: IOSVMMCPToolContext) async throws -> [String: Any] {
+        // The host cannot render the extension's remote SwiftUI/UIKit hierarchy.
+        // Ask LiveProcess to capture its own window through a request/result file
+        // pair inside the guest data container, which both processes can access.
+        let fm = FileManager.default
+        let root = target.container.containerURL.appendingPathComponent("Library/iOSVM/MCP/Screenshots", isDirectory: true)
+        let requests = root.appendingPathComponent("requests", isDirectory: true)
+        let results = root.appendingPathComponent("results", isDirectory: true)
+        for directory in [root, requests, results] {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true,
+                                   attributes: [.posixPermissions: 0o700])
+            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        }
+        let requestID = UUID().uuidString
+        let requestURL = requests.appendingPathComponent(requestID + ".json")
+        let processingURL = requests.appendingPathComponent(requestID + ".processing")
+        let resultURL = results.appendingPathComponent(requestID + ".json")
+        let imageURL = results.appendingPathComponent(requestID + ".png")
+        defer {
+            for url in [requestURL, processingURL, resultURL, imageURL] {
+                try? fm.removeItem(at: url)
+            }
+        }
+        let relative = target.app.appInfo.relativeBundlePath ?? ""
+        let now = Date()
+        let request: [String: Any] = [
+            "id": requestID,
+            "app": relative,
+            "container": target.container.folderName,
+            "createdAt": now.timeIntervalSince1970,
+            "deadline": now.addingTimeInterval(3.0).timeIntervalSince1970
+        ]
+        try JSONSerialization.data(withJSONObject: request, options: [.sortedKeys])
+            .write(to: requestURL, options: .atomic)
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: requestURL.path)
+
+        let deadline = now.addingTimeInterval(3.0)
+        while Date() < deadline {
+            if let data = try? Data(contentsOf: resultURL),
+               let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                if result["status"] as? String == "ok",
+                   let png = try? Data(contentsOf: imageURL),
+                   png.count <= 64 * 1024 * 1024,
+                   let dimensions = pngDimensions(png) {
+                    let temporary = fm.temporaryDirectory
+                        .appendingPathComponent("iOSVM-screenshot-\(requestID).png")
+                    try png.write(to: temporary, options: .atomic)
+                    let published = try IOSVMMCPServer.shared.registerExport(
+                        fileURL: temporary, filename: "iappvm-screenshot.png"
+                    )
+                    var response = withDownloadURL(published, context: context)
+                    response["source"] = "guest-window"
+                    response["app"] = relative
+                    response["container"] = target.container.folderName
+                    response["pid"] = target.record["pid"] ?? 0
+                    response["width"] = dimensions.width
+                    response["height"] = dimensions.height
+                    return response
+                }
+                let message = result["error"] as? String ?? "测试窗口截图失败。"
+                throw IOSVMMCPError.message(message)
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        throw IOSVMMCPError.message("测试窗口没有响应截图请求；请确认 App 仍在运行且处于前台。")
+    }
+
+    private static func pngDimensions(_ data: Data) -> (width: Int, height: Int)? {
+        let signature: [UInt8] = [137, 80, 78, 71, 13, 10, 26, 10]
+        guard data.count >= 24, Array(data.prefix(8)) == signature else { return nil }
+        let width = data[16..<20].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+        let height = data[20..<24].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+        guard width > 0, height > 0 else { return nil }
+        return (Int(width), Int(height))
+    }
+
+    private static func captureHostWindow(context: IOSVMMCPToolContext) throws -> [String: Any] {
         guard let window = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
             .flatMap({ $0.windows })
@@ -612,7 +756,9 @@ enum IOSVMMCPTools {
             .appendingPathComponent("iOSVM-screenshot-\(UUID().uuidString).png")
         try data.write(to: temporary, options: .atomic)
         let published = try IOSVMMCPServer.shared.registerExport(fileURL: temporary, filename: "iappvm-screenshot.png")
-        return withDownloadURL(published, context: context)
+        var result = withDownloadURL(published, context: context)
+        result["source"] = "iAppVM-window"
+        return result
     }
 
     // MARK: - Guest Keychain

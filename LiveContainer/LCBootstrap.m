@@ -12,6 +12,7 @@
 #include <mach-o/dyld.h>
 #include <mach-o/dyld_images.h>
 #include <objc/runtime.h>
+#include <objc/message.h>
 
 #include <dlfcn.h>
 #include <errno.h>
@@ -87,6 +88,172 @@ bool sideStoreExist = false;
     return lcLaunchURL;
 }
 @end
+
+static NSString *IOSVMScreenshotRequestDirectory = nil;
+static NSString *IOSVMScreenshotResultDirectory = nil;
+static NSString *IOSVMScreenshotApp = nil;
+static NSString *IOSVMScreenshotContainer = nil;
+static dispatch_source_t IOSVMScreenshotTimer = nil;
+
+typedef __unsafe_unretained id (*IOSVMMessageSendObject)(id, SEL);
+typedef BOOL (*IOSVMMessageSendBool)(id, SEL);
+typedef CGRect (*IOSVMMessageSendRect)(id, SEL);
+typedef BOOL (*IOSVMDrawHierarchy)(id, SEL, CGRect, BOOL);
+typedef void (*IOSVMBeginImageContext)(CGSize, BOOL, CGFloat);
+typedef id (*IOSVMGetImageContext)(void);
+typedef void (*IOSVMEndImageContext)(void);
+typedef NSData *(*IOSVMImagePNGRepresentation)(id);
+
+static NSArray *IOSVMGuestWindows(void) {
+    Class appClass = NSClassFromString(@"UIApplication");
+    if (!appClass) return nil;
+    id app = ((IOSVMMessageSendObject)objc_msgSend)((id)appClass, sel_registerName("sharedApplication"));
+    if (!app) return nil;
+    id result = ((IOSVMMessageSendObject)objc_msgSend)(app, sel_registerName("windows"));
+    return [result isKindOfClass:NSArray.class] ? result : nil;
+}
+
+static id IOSVMCurrentGuestWindow(void) {
+    id fallback = nil;
+    for (id window in IOSVMGuestWindows()) {
+        if (![window isKindOfClass:NSClassFromString(@"UIWindow")]) continue;
+        if (((IOSVMMessageSendBool)objc_msgSend)(window, sel_registerName("isHidden"))) continue;
+        if (!fallback) fallback = window;
+        if (((IOSVMMessageSendBool)objc_msgSend)(window, sel_registerName("isKeyWindow"))) return window;
+    }
+    return fallback;
+}
+
+static NSData *IOSVMCaptureGuestWindowPNG(NSString **errorMessage) {
+    id window = IOSVMCurrentGuestWindow();
+    if (!window) {
+        if (errorMessage) *errorMessage = @"测试窗口尚未建立。";
+        return nil;
+    }
+    IOSVMBeginImageContext begin = (IOSVMBeginImageContext)dlsym(RTLD_DEFAULT, "UIGraphicsBeginImageContextWithOptions");
+    IOSVMGetImageContext getImage = (IOSVMGetImageContext)dlsym(RTLD_DEFAULT, "UIGraphicsGetImageFromCurrentImageContext");
+    IOSVMEndImageContext end = (IOSVMEndImageContext)dlsym(RTLD_DEFAULT, "UIGraphicsEndImageContext");
+    IOSVMImagePNGRepresentation pngRepresentation = (IOSVMImagePNGRepresentation)dlsym(RTLD_DEFAULT, "UIImagePNGRepresentation");
+    if (!begin || !getImage || !end || !pngRepresentation) {
+        if (errorMessage) *errorMessage = @"测试进程中没有可用的 UIKit 绘图接口。";
+        return nil;
+    }
+    CGRect bounds = ((IOSVMMessageSendRect)objc_msgSend)(window, sel_registerName("bounds"));
+    if (bounds.size.width <= 0 || bounds.size.height <= 0) {
+        if (errorMessage) *errorMessage = @"测试窗口尺寸无效。";
+        return nil;
+    }
+    begin(bounds.size, NO, 0.0);
+    ((IOSVMDrawHierarchy)objc_msgSend)(window, sel_registerName("drawViewHierarchyInRect:afterScreenUpdates:"), bounds, YES);
+    id image = getImage();
+    end();
+    if (!image) {
+        if (errorMessage) *errorMessage = @"绘制测试窗口失败。";
+        return nil;
+    }
+    NSData *png = pngRepresentation(image);
+    if (!png.length) {
+        if (errorMessage) *errorMessage = @"编码测试窗口截图失败。";
+        return nil;
+    }
+    return png;
+}
+
+static void IOSVMFinishScreenshotRequest(NSString *requestID, NSURL *claimedURL) {
+    NSString *captureError = nil;
+    NSData *png = IOSVMCaptureGuestWindowPNG(&captureError);
+    NSMutableDictionary *result = [@{
+        @"id": requestID,
+        @"app": IOSVMScreenshotApp,
+        @"container": IOSVMScreenshotContainer,
+        @"capturedAt": @(NSDate.date.timeIntervalSince1970)
+    } mutableCopy];
+    NSURL *resultDirectory = [NSURL fileURLWithPath:IOSVMScreenshotResultDirectory isDirectory:YES];
+    NSError *writeError = nil;
+    if (png) {
+        NSURL *imageURL = [resultDirectory URLByAppendingPathComponent:[requestID stringByAppendingString:@".png"]];
+        if ([png writeToURL:imageURL options:NSDataWritingAtomic error:&writeError]) {
+            [NSFileManager.defaultManager setAttributes:@{NSFilePosixPermissions:@0600} ofItemAtPath:imageURL.path error:nil];
+            result[@"status"] = @"ok";
+            result[@"bytes"] = @(png.length);
+        } else {
+            result[@"status"] = @"error";
+            result[@"error"] = writeError.localizedDescription ?: @"无法写入测试窗口截图。";
+        }
+    } else {
+        result[@"status"] = @"error";
+        result[@"error"] = captureError ?: @"无法截取测试窗口。";
+    }
+    NSData *resultData = [NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingSortedKeys error:nil];
+    NSURL *resultURL = [resultDirectory URLByAppendingPathComponent:[requestID stringByAppendingString:@".json"]];
+    if (resultData) {
+        [resultData writeToURL:resultURL options:NSDataWritingAtomic error:nil];
+        [NSFileManager.defaultManager setAttributes:@{NSFilePosixPermissions:@0600} ofItemAtPath:resultURL.path error:nil];
+    }
+    [NSFileManager.defaultManager removeItemAtURL:claimedURL error:nil];
+}
+
+static void IOSVMPollScreenshotRequests(void) {
+    if (!NSClassFromString(@"UIApplication")) return;
+    NSArray<NSURL *> *requests = [NSFileManager.defaultManager contentsOfDirectoryAtURL:[NSURL fileURLWithPath:IOSVMScreenshotRequestDirectory isDirectory:YES]
+                                                                              includingPropertiesForKeys:nil
+                                                                                                 options:NSDirectoryEnumerationSkipsHiddenFiles
+                                                                                                   error:nil];
+    for (NSURL *file in requests) {
+        if (![file.pathExtension isEqualToString:@"json"]) continue;
+        NSData *data = [NSData dataWithContentsOfURL:file];
+        if (!data.length || data.length > 65536) continue;
+        NSDictionary *request = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        if (![request isKindOfClass:NSDictionary.class]) continue;
+        NSString *requestID = request[@"id"];
+        if (![requestID isKindOfClass:NSString.class]) continue;
+        NSUUID *identifier = [[NSUUID alloc] initWithUUIDString:requestID];
+        if (!identifier || ![file.lastPathComponent isEqualToString:[requestID stringByAppendingString:@".json"]]) continue;
+        NSTimeInterval deadline = [request[@"deadline"] doubleValue];
+        if (deadline <= 0 || deadline < NSDate.date.timeIntervalSince1970) {
+            [NSFileManager.defaultManager removeItemAtURL:file error:nil];
+            continue;
+        }
+        if (![request[@"app"] isEqual:IOSVMScreenshotApp] ||
+            ![request[@"container"] isEqual:IOSVMScreenshotContainer]) continue;
+        NSURL *claimed = [file.URLByDeletingLastPathComponent URLByAppendingPathComponent:[requestID stringByAppendingString:@".processing"]];
+        if (![NSFileManager.defaultManager moveItemAtURL:file toURL:claimed error:nil]) continue;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            IOSVMFinishScreenshotRequest(requestID, claimed);
+        });
+        return;
+    }
+}
+
+static void IOSVMStartGuestScreenshotResponder(NSString *app, NSString *container, NSString *homePath) {
+    if (!app.length || !container.length || !homePath.length) return;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        IOSVMScreenshotApp = [app copy];
+        IOSVMScreenshotContainer = [container copy];
+        NSURL *root = [[NSURL fileURLWithPath:homePath isDirectory:YES]
+            URLByAppendingPathComponent:@"Library/iOSVM/MCP/Screenshots" isDirectory:YES];
+        NSURL *requests = [root URLByAppendingPathComponent:@"requests" isDirectory:YES];
+        NSURL *results = [root URLByAppendingPathComponent:@"results" isDirectory:YES];
+        NSFileManager *fm = NSFileManager.defaultManager;
+        for (NSURL *directory in @[root, requests, results]) {
+            [fm createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:nil];
+            [fm setAttributes:@{NSFilePosixPermissions:@0700} ofItemAtPath:directory.path error:nil];
+        }
+        IOSVMScreenshotRequestDirectory = requests.path;
+        IOSVMScreenshotResultDirectory = results.path;
+        dispatch_queue_t queue = dispatch_queue_create("com.iappvm.guest-screenshot", DISPATCH_QUEUE_SERIAL);
+        IOSVMScreenshotTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
+        dispatch_source_set_timer(IOSVMScreenshotTimer,
+                                  dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC),
+                                  50 * NSEC_PER_MSEC,
+                                  15 * NSEC_PER_MSEC);
+        dispatch_source_set_event_handler(IOSVMScreenshotTimer, ^{
+            @autoreleasepool { IOSVMPollScreenshotRequests(); }
+        });
+        dispatch_resume(IOSVMScreenshotTimer);
+    });
+}
 
 static BOOL checkJITEnabled() {
 #if TARGET_OS_MACCATALYST || TARGET_OS_SIMULATOR
@@ -637,6 +804,9 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     
     setenv("CFFIXED_USER_HOME", newHomePath.UTF8String, 1);
     setenv("HOME", newHomePath.UTF8String, 1);
+    if (isLiveProcess) {
+        IOSVMStartGuestScreenshotResponder(selectedApp, dataUUID, newHomePath);
+    }
     // we don't change TMP's env in case some apps clear cache by directly deleting the tmp folder,
     // which if symlinked, the new tmp cannot be recreated (#1040, #1125) or the app may camplain about the tmp folder being a symlimk (#884)
 

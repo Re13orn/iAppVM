@@ -164,7 +164,7 @@ struct IOSVMMCPView: View {
             } header: {
                 Text("上传本地 IPA")
             } footer: {
-                Text("把本地 IPA 上传到 iAppVM 的 Inbox，然后调用 iappvm_import_ipa，path 传 Inbox/文件名。大文件走流式上传，不会进入 JSON 请求体。")
+                Text("把本地 IPA 上传到 iAppVM 的 iOSVM/MCP/Uploads，然后调用 iappvm_import_ipa，path 传 iOSVM/MCP/Uploads/文件名。大文件走流式上传，不会进入 JSON 请求体。")
             }
 
             Section {
