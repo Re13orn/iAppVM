@@ -214,7 +214,7 @@ enum IOSVMMCPTools {
         case "iappvm_get_logs":
             return try logs(arguments)
         default:
-            throw IOSVMMCPError.message("未知工具：\(name)")
+            return try await callAdvanced(name: name, arguments: arguments, context: context)
         }
     }
 

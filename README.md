@@ -30,6 +30,7 @@ iAppVM 把 IPA 导入、独立运行、Hook 调试、网络分析、沙箱检查
 - **自签与自续签** · 用自己的 Apple ID 在手机内给 Guest 签名，并可在宿主内申请新的开发描述文件、重签宿主与 `LiveProcess`、通过配对隧道覆盖安装自身，不再每到 7 天就手动连电脑重签。
 - **独立测试窗口与多容器** · 每个测试 App 拥有独立数据容器和独立测试窗口，可切换不同沙盒、查看文件变化并保留已有数据。
 - **Mac 安装助手** · 一路完成 USB 设备选择、Apple 账号认证、证书复用、宿主安装和手机签名配置，使用者无需安装 Xcode。
+- **内置 MCP 服务** · 安装后的 iAppVM 自身可开启 Streamable HTTP MCP 服务，让 Codex 或其他 Agent 直接调用安装/导出 IPA、启动/停止、沙盒读写、Guest Keychain、网络/TLS、Frida 脚本与命令、SQLite、备份恢复等 50+ 测试工具，不需要额外 Mac 端 MCP Server。
 - **开源、可审计、可自建** · 源码、构建脚本与第三方声明全部公开；可自行编译 IPA 和 Demo，也可使用随仓库提供的 iAppVM Skill 驱动自动化排查。
 
 ## 功能亮点
@@ -65,6 +66,10 @@ iAppVM 把 IPA 导入、独立运行、Hook 调试、网络分析、沙箱检查
 ### iAppVM Skill
 
 [iAppVM Skill](skills/iappvm/SKILL.md) 提供 IPA 导入、Frida Gadget 与脚本、USB 调试、沙盒、网络代理和宿主自续签的操作与排查指南，附带诊断 JS 和 Frida CLI 参数生成工具。将整个 `skills/iappvm` 目录复制到 `~/.codex/skills/`，在新会话中用 `$iappvm` 调用即可。
+
+### 内置 MCP 服务
+
+在 **设置 → iOSVM 自身 → 内置 MCP 服务** 开启后，iAppVM 自身就是一台可被 Agent 调用的测试工作台服务器：支持局域网地址和 USB `iproxy` 端口转发，提供 Bearer Token 鉴权、App 安装/导出/启动/停止、沙盒文件读写与 ZIP 导出、SQLite 只读查询、沙盒备份/比较/恢复、Guest Keychain 与 TLS 身份导出、网络配置/捕获/TLS 分析、Frida Gadget/版本/脚本/实时命令、测试预设和窗口截图等 50+ 工具。完整协议、客户端配置与上传方式见 [内置 MCP 服务](docs/MCP.md)。
 
 ## 下载与首次运行
 

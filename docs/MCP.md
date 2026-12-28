@@ -54,6 +54,7 @@ Codex / MCP 客户端配置示例：
 
 - `POST /mcp`：JSON-RPC 2.0 请求，支持单条和批量消息。
 - 支持 MCP 方法：`initialize`、`notifications/initialized`、`ping`、`tools/list`、`tools/call`。
+- `POST /upload?name=app.ipa`：流式上传本地文件到 `Documents/Inbox`，请求体为原始二进制，需要 Bearer Token；上传后再调用 `iappvm_import_ipa`，`path` 传 `Inbox/文件名`。
 - `GET /health`：服务健康检查。
 - `GET /files/<token>`：下载工具生成的导出文件；下载 token 有效期为 1 小时。
 - `DELETE /mcp`：接受会话结束请求。
@@ -69,6 +70,9 @@ Codex / MCP 客户端配置示例：
 - `iappvm_stop_app`：关闭当前 App 的测试窗口进程。
 - `iappvm_import_ipa`：从 `http(s)` URL 或 Documents 路径导入 IPA，支持覆盖与 Frida 配置。
 - `iappvm_export_ipa`：导出当前 App bundle 为 IPA 并返回下载地址。
+- `iappvm_update_app_settings`：JIT、兼容模式、隐藏、多任务、容器、语言、SDK 伪装、文件选择器、通知、Bundle ID、TweakLoader、方向锁定、备注、JIT 脚本等设置。
+- `iappvm_preflight`：返回启动前自检全部检查项和阻断项。
+- `iappvm_sign_app`：使用手机已配置证书重新签名测试 App。
 
 ### 沙盒
 
@@ -77,6 +81,8 @@ Codex / MCP 客户端配置示例：
 - `iappvm_write_file`：写入/覆盖文件并自动创建父目录（UTF-8 或 base64）。
 - `iappvm_delete_path`：删除文件或目录。
 - `iappvm_export_sandbox`：打包目录为 ZIP 并返回下载地址。
+- `iappvm_sqlite_tables` / `iappvm_sqlite_query`：只读查看 SQLite 数据表和查询数据。
+- `iappvm_list_backups` / `iappvm_create_backup` / `iappvm_compare_backup` / `iappvm_restore_backup` / `iappvm_delete_backup`：沙盒备份、变化比较、恢复和删除。
 
 路径限制在当前选中的 Guest 数据容器内；`..`、符号链接逃逸和容器外路径会被拒绝。
 
@@ -84,6 +90,8 @@ Codex / MCP 客户端配置示例：
 
 - `iappvm_list_guest_keychain`：列出当前容器的 Guest Keychain 条目元数据。
 - `iappvm_read_guest_keychain`：读取指定条目内容。
+- `iappvm_export_guest_keychain`：导出全部 Guest Keychain 条目和可读取值为 JSON 下载链接。
+- `iappvm_enable_frida_keychain_inspector`：下次启动时加入内置 Keychain Inspector 脚本。
 
 Guest Keychain 是测试容器的虚拟数据，Agent 可直接读取；宿主 Apple ID 会话和配对私钥不在这些工具范围内。
 
@@ -94,13 +102,22 @@ Guest Keychain 是测试容器的虚拟数据，Agent 可直接读取；宿主 A
 - `iappvm_list_network_events`：读取 `traffic-*.jsonl` 捕获事件。
 - `iappvm_list_tls_identities`：列出捕获的客户端身份。
 - `iappvm_export_tls_identity`：下载测试用 `.p12` 客户端身份。
+- `iappvm_analyze_tls`：扫描测试 App bundle 的公共证书、TLS 配置和 PKCS#12 候选。
+- `iappvm_test_proxy`：测试当前/指定的 HTTP 或 SOCKS5 代理握手。
+- `iappvm_clear_network_events`：清除当前容器的网络捕获记录。
+- `iappvm_export_network_session`：导出网络捕获 JSONL 会话。
 
 ### Frida / 日志 / 截图
 
 - `iappvm_get_frida_status`：Gadget、脚本选择、配置和最近调试会话。
-- `iappvm_list_frida_scripts`、`iappvm_read_frida_script`、`iappvm_save_frida_script`：脚本库读写。
+- `iappvm_list_frida_scripts`、`iappvm_read_frida_script`、`iappvm_save_frida_script`、`iappvm_delete_frida_script`：脚本库读写和删除。
+- `iappvm_list_frida_versions`、`iappvm_download_frida_version`：查看/下载官方 Gadget 版本。
+- `iappvm_enable_frida`、`iappvm_switch_frida_version`：启用 Gadget、切换版本并重新签名。
+- `iappvm_set_frida_scripts`：配置手机自动脚本、电脑脚本、自动模式、控制台记录和通用 Hook。
+- `iappvm_send_frida_command`：在当前手机自动脚本上下文执行 JS 表达式并等待结果。
 - `iappvm_get_logs`：读取控制台和手机自动脚本日志。
 - `iappvm_screenshot`：捕获当前 iAppVM 窗口并返回 PNG 下载地址。
+- `iappvm_list_test_presets`、`iappvm_capture_test_preset`、`iappvm_apply_test_preset`、`iappvm_delete_test_preset`：测试配置预设管理。
 
 ## 鉴权与范围
 

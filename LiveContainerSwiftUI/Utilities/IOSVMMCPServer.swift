@@ -253,6 +253,53 @@ final class IOSVMMCPServer: ObservableObject {
                     let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
                     headers[name] = value
                 }
+                let rawTarget = String(parts[1])
+                let requestMethod = String(parts[0]).uppercased()
+                let targetComponents = URLComponents(string: "http://localhost" + rawTarget)
+                let targetPath = targetComponents?.path ?? rawTarget
+                if requestMethod == "POST", targetPath == "/upload" {
+                    guard Self.authorizedHeaders(headers) else {
+                        self.send(IOSVMHTTPResponse(status: 401, reason: "Unauthorized",
+                                                    headers: ["Content-Type": "application/json", "WWW-Authenticate": "Bearer"],
+                                                    body: Data("{\"error\":\"unauthorized\"}".utf8)), over: connection)
+                        return
+                    }
+                    guard let rawLength = headers["content-length"], let length = Int(rawLength),
+                          length > 0, length <= 2 * 1024 * 1024 * 1024 else {
+                        self.send(.badRequest("upload requires Content-Length between 1 byte and 2 GiB"), over: connection)
+                        return
+                    }
+                    let requestedName = targetComponents?.queryItems?.first(where: { $0.name == "name" })?.value ?? "upload.ipa"
+                    let safeName = requestedName.replacingOccurrences(of: "/", with: "_")
+                        .replacingOccurrences(of: ":", with: "_").replacingOccurrences(of: "\0", with: "_")
+                    let filename = safeName.isEmpty ? "upload.ipa" : String(safeName.prefix(180))
+                    let inbox = LCPath.docPath.appendingPathComponent("Inbox", isDirectory: true)
+                    do {
+                        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+                    } catch {
+                        self.send(.badRequest("unable to create Inbox"), over: connection)
+                        return
+                    }
+                    let destination = inbox.appendingPathComponent(filename)
+                    FileManager.default.createFile(atPath: destination.path, contents: nil,
+                                                   attributes: [.posixPermissions: 0o600])
+                    guard let handle = try? FileHandle(forWritingTo: destination) else {
+                        self.send(.badRequest("unable to open upload destination"), over: connection)
+                        return
+                    }
+                    try? handle.truncate(atOffset: 0)
+                    let available = Data(next.subdata(in: headerEnd.upperBound..<next.count).prefix(length))
+                    if !available.isEmpty { try? handle.write(contentsOf: available) }
+                    let remaining = length - available.count
+                    if remaining == 0 {
+                        try? handle.close()
+                        self.uploadFinished(destination: destination, filename: filename, size: length, connection: connection)
+                    } else {
+                        self.receiveUpload(connection: connection, handle: handle, remaining: remaining,
+                                           received: available.count, destination: destination, filename: filename, size: length)
+                    }
+                    return
+                }
                 if headers["transfer-encoding"]?.lowercased().contains("chunked") == true {
                     self.send(.badRequest("chunked request bodies are not supported"), over: connection)
                     return
@@ -265,13 +312,10 @@ final class IOSVMMCPServer: ObservableObject {
                 let total = headerEnd.upperBound + contentLength
                 if next.count >= total {
                     let body = next.subdata(in: headerEnd.lowerBound..<total)
-                    let rawTarget = String(parts[1])
-                    let components = URLComponents(string: "http://localhost" + rawTarget)
-                    let path = components?.path ?? rawTarget
                     let request = IOSVMHTTPRequest(
                         method: String(parts[0]).uppercased(),
-                        path: path,
-                        query: components?.queryItems ?? [],
+                        path: targetPath,
+                        query: targetComponents?.queryItems ?? [],
                         headers: headers,
                         body: body
                     )
@@ -292,6 +336,65 @@ final class IOSVMMCPServer: ObservableObject {
             }
             self.receive(connection, buffer: next)
         }
+    }
+
+    private static func authorizedHeaders(_ headers: [String: String]) -> Bool {
+        let expected: String
+        if let data = IOSVMHostRenewal.readKeychain(account: tokenAccount, service: tokenService),
+           let value = String(data: data, encoding: .utf8), !value.isEmpty {
+            expected = value
+        } else {
+            return false
+        }
+        if let auth = headers["authorization"], auth.lowercased().hasPrefix("bearer ") {
+            let candidate = String(auth.dropFirst(7)).trimmingCharacters(in: .whitespaces)
+            if candidate == expected { return true }
+        }
+        return headers["x-iappvm-token"] == expected
+    }
+
+    nonisolated private func receiveUpload(connection: NWConnection, handle: FileHandle, remaining: Int,
+                                            received: Int, destination: URL, filename: String, size: Int) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 262_144) { [weak self] data, _, complete, error in
+            guard let self else { return }
+            var left = remaining
+            var total = received
+            if let data, !data.isEmpty {
+                let chunk = Data(data.prefix(left))
+                do { try handle.write(contentsOf: chunk) } catch {
+                    try? handle.close()
+                    try? FileManager.default.removeItem(at: destination)
+                    self.send(.badRequest("upload write failed"), over: connection)
+                    return
+                }
+                left -= chunk.count
+                total += chunk.count
+            }
+            if left <= 0 {
+                try? handle.close()
+                self.uploadFinished(destination: destination, filename: filename, size: size, connection: connection)
+            } else if complete || error != nil {
+                try? handle.close()
+                try? FileManager.default.removeItem(at: destination)
+                self.send(.badRequest("upload interrupted"), over: connection)
+            } else {
+                self.receiveUpload(connection: connection, handle: handle, remaining: left,
+                                   received: total, destination: destination, filename: filename, size: size)
+            }
+        }
+    }
+
+    nonisolated private func uploadFinished(destination: URL, filename: String, size: Int, connection: NWConnection) {
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
+        let payload: [String: Any] = [
+            "ok": true,
+            "path": "Inbox/" + filename,
+            "absolutePath": destination.path,
+            "size": size
+        ]
+        let body = (try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])) ?? Data("{}".utf8)
+        self.send(IOSVMHTTPResponse(status: 200, reason: "OK",
+                                    headers: ["Content-Type": "application/json"], body: body), over: connection)
     }
 
     nonisolated private func send(_ response: IOSVMHTTPResponse, over connection: NWConnection) {
@@ -436,7 +539,7 @@ final class IOSVMMCPServer: ObservableObject {
         case "ping":
             result = [:]
         case "tools/list":
-            result = ["tools": IOSVMMCPTools.definitions]
+            result = ["tools": IOSVMMCPTools.definitions + IOSVMMCPTools.advancedDefinitions]
         case "tools/call":
             let params = message["params"] as? [String: Any] ?? [:]
             let name = params["name"] as? String ?? ""

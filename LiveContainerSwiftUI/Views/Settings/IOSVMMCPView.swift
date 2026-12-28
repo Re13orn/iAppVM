@@ -132,7 +132,22 @@ struct IOSVMMCPView: View {
             }
 
             Section {
-                Text("已暴露工具：App 列表与状态、安装/导出 IPA、启动/停止 App、沙盒浏览/读写/删除/导出、Guest Keychain 读取、网络配置与捕获事件、TLS 身份导出、Frida 脚本与日志、窗口截图。")
+                Text("curl -H \"Authorization: Bearer <token>\" --data-binary @app.ipa \"http://<地址>:\(server.port)/upload?name=app.ipa\"")
+                    .font(.system(size: 11, design: .monospaced))
+                    .textSelection(.enabled)
+                Button("复制上传命令") {
+                    let endpoint = server.copyableEndpoints().first ?? "http://127.0.0.1:\(server.port)/mcp"
+                    let base = endpoint.replacingOccurrences(of: "/mcp", with: "")
+                    copy("curl -H \"Authorization: Bearer \(server.token)\" --data-binary @app.ipa \"\(base)/upload?name=app.ipa\"", field: "upload")
+                }
+            } header: {
+                Text("上传本地 IPA")
+            } footer: {
+                Text("把本地 IPA 上传到 iAppVM 的 Inbox，然后调用 iappvm_import_ipa，path 传 Inbox/文件名。大文件走流式上传，不会进入 JSON 请求体。")
+            }
+
+            Section {
+                Text("已暴露工具：App 列表/设置/预检/安装/导出/启动/停止、沙盒浏览/读写/删除/导出/ZIP、SQLite 只读查询、沙盒备份/比较/恢复、Guest Keychain 列表/读取/整包导出、网络配置/捕获/TLS 分析/代理测试/身份导出、Frida 启用/版本切换/脚本选择/实时命令/日志、测试预设、签名与窗口截图。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } header: {
